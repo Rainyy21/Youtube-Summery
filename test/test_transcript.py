@@ -8,6 +8,7 @@ import transcript
 from transcript import (
     chunk_text,
     clean_transcript,
+    find_video_id,
     get_info,
     get_title,
     get_transcript,
@@ -24,11 +25,63 @@ from transcript import (
         "https://youtu.be/dQw4w9WgXcQ",
         "https://www.youtube.com/shorts/dQw4w9WgXcQ",
         "https://www.youtube.com/embed/dQw4w9WgXcQ",
+        "https://www.youtube.com/live/dQw4w9WgXcQ?si=abc",
         "dQw4w9WgXcQ",
     ],
 )
 def test_get_video_id(url):
     assert get_video_id(url) == "dQw4w9WgXcQ"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "dQw4w9WgXcQ",
+        " https://youtu.be/dQw4w9WgXcQ?si=abc ",
+        "youtube.com/watch?v=dQw4w9WgXcQ",
+        "https://m.youtube.com/watch?app=desktop&v=dQw4w9WgXcQ",
+        "https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RDabc",
+        "https://www.youtube.com/?v=dQw4w9WgXcQ",
+        "https://www.youtube.com/live/dQw4w9WgXcQ",
+        "https://www.youtube.com/v/dQw4w9WgXcQ",
+        "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+    ],
+)
+def test_find_video_id(url):
+    assert find_video_id(url) == "dQw4w9WgXcQ"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "",
+        "hello",
+        "../../../etc/passwd",
+        "https://www.tiktok.com/embed/7123456789012345678",
+        "https://vimeo.com/1?v=dQw4w9WgXcQ",
+        "https://notyoutube.com/watch?v=dQw4w9WgXcQ",
+        "https://example.com/?next=https://youtu.be/dQw4w9WgXcQ",
+        "https://www.youtube.com/watch?rev=dQw4w9WgXcQ",
+        "https://www.youtube.com/playlist?list=PLZHQObOWTQDNU6R1",
+        "https://youtu.be/dQw4w9WgXcQtoolong",
+    ],
+)
+def test_find_video_id_rejects_others(url):
+    assert find_video_id(url) is None
+
+
+def test_ydl_never_loads_a_whole_playlist(monkeypatch):
+    seen = []
+
+    def fake(opts):
+        seen.append(opts)
+        raise yt_dlp.utils.DownloadError("stop here")
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", fake)
+    get_info("url")
+    with pytest.raises(yt_dlp.utils.DownloadError):
+        transcript.transscript_url("url")
+    assert [opts.get("noplaylist") for opts in seen] == [True, True]
 
 
 class FakeYDL:
@@ -64,15 +117,21 @@ def test_get_title_missing(monkeypatch):
 
 
 def test_get_info(monkeypatch):
-    info = {"title": "Cool Video", "duration": 4059}
+    info = {"title": "Cool Video", "duration": 4059, "channel": "Cool Channel"}
     monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL(info=info))
-    assert get_info("url") == ("Cool Video", 4059)
+    assert get_info("url") == ("Cool Video", 4059, "Cool Channel")
+
+
+def test_get_info_uses_uploader_without_channel(monkeypatch):
+    info = {"title": "Clip", "duration": 5, "uploader": "Someone"}
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL(info=info))
+    assert get_info("url") == ("Clip", 5, "Someone")
 
 
 def test_get_info_download_error(monkeypatch):
     error = yt_dlp.utils.DownloadError("nope")
     monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL(error=error))
-    assert get_info("url") == ("", None)
+    assert get_info("url") == ("", None, "")
 
 
 def test_get_title_download_error(monkeypatch):

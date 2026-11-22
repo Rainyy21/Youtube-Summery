@@ -12,6 +12,15 @@ _model = None
 NOISE_TAGS = re.compile(r"\[[A-Za-z][A-Za-z ]*\]")  # [Music], not [12:34]
 FILLERS = re.compile(r"\b(?:u+m+|u+h+|e+r+m+|h+m+)\b,?\s*", re.IGNORECASE)
 
+# only real YouTube links, so other sites' ids can't be mixed up with videos
+YOUTUBE_LINK = re.compile(
+    r"(?:https?://)?(?:[\w-]+\.)*"
+    r"(?:youtu\.be/"
+    r"|youtube(?:-nocookie)?\.com/(?:(?:shorts|embed|live|v)/|[^\s#]*[?&]v=))"
+    r"([\w-]{11})(?![\w-])",
+    re.ASCII,
+)
+
 # the chunk size
 CHUNK_CHARS = 100_000  # most videos fit in one chunk; set small (e.g. 2000) to test
 
@@ -37,22 +46,41 @@ def get_model():
     return _model
 
 
+def find_video_id(url: str) -> str | None:
+    """Return the id if this is a YouTube link or a bare id, otherwise None.
+    Safe to use as a file name."""
+    url = url.strip()
+    if re.fullmatch(r"[\w-]{11}", url, re.ASCII):
+        return url
+    match = YOUTUBE_LINK.match(url)
+    return match.group(1) if match else None
+
+
 # get the video id
 def get_video_id(url: str):
+    if video_id := find_video_id(url):
+        return video_id
     match = re.search(r"(?:v=|youtu\.be/|shorts/|embed/)([\w-]{11})", url)
     return match.group(1) if match else url
 
 
-# get the title and length of the video in one request
-def get_info(url: str) -> tuple[str, int | None]:
-    """Return (title, duration in seconds), or ("", None) if it can't be fetched."""
-    opts = {"quiet": True, "no_warnings": True, "skip_download": True}
+# get the title, length and channel of the video in one request
+def get_info(url: str) -> tuple[str, int | None, str]:
+    """Return (title, duration in seconds, channel),
+    or ("", None, "") if it can't be fetched."""
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "noplaylist": True,  # a &list= link means that video, not the playlist
+    }
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False)
-        return info.get("title") or "", info.get("duration")
+        channel = info.get("channel") or info.get("uploader") or ""
+        return info.get("title") or "", info.get("duration"), channel
     except yt_dlp.utils.DownloadError:
-        return "", None
+        return "", None, ""
 
 
 # get the title for the videos
@@ -67,6 +95,7 @@ def transscript_url(url: str):
             "format": "bestaudio",
             "outtmpl": os.path.join(tmp, "audio.%(ext)s"),
             "quiet": True,
+            "noplaylist": True,
         }
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=True)

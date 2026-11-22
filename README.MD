@@ -9,6 +9,9 @@ A command-line tool that turns a YouTube video into a Markdown note. Give it a l
 - **Auto tags:** the model suggests 3–6 topic tags, which are added to the note's frontmatter next to `youtube` and `summary`.
 - **Model fallback:** if one model hits a rate limit or errors, the next one in the list is tried.
 - **Nothing lost:** if every model fails, the raw transcript is saved instead.
+- **Transcript cache:** transcripts are kept, so trying again or switching models doesn't run Whisper again.
+- **No duplicates:** a video that already has a summary in your notes folder is skipped, even if you moved the note to a subfolder.
+- **Video details:** the channel, length and video ID go in the frontmatter, ready for Dataview or Bases.
 - **Safe filenames:** characters that break filenames are removed, and an existing note is never overwritten (`Title (2).md`, `Title (3).md`, ...).
 
 ## Requirements
@@ -52,7 +55,16 @@ Summarize a video:
 ytsum "https://www.youtube.com/watch?v=VIDEO_ID"
 ```
 
-`youtube.com/watch?v=`, `youtu.be/`, `/shorts/` and `/embed/` links all work.
+`youtube.com/watch?v=`, `youtu.be/`, `/shorts/`, `/embed/` and `/live/` links all work. A link with `&list=` summarizes that one video.
+
+If the video already has a summary, nothing is fetched or sent to the model. To summarize it again, or to try again after a failure:
+
+```bash
+ytsum --retry          # the last link you used
+ytsum --retry "https://www.youtube.com/watch?v=VIDEO_ID"
+```
+
+This uses the saved transcript and the current model list, and never overwrites the earlier note.
 
 Choose where notes are saved (the default is `~/Documents/Notes`):
 
@@ -68,6 +80,8 @@ ytsum --show-output
 
 The save folder is stored in `~/.config/yt-summarizer/config.json`.
 
+Transcripts are cached in `~/.cache/yt-summarizer/`. Streams that are still live aren't cached. Delete a video's `.json` file there to fetch its transcript again.
+
 ## Output
 
 Each note looks like this:
@@ -76,6 +90,10 @@ Each note looks like this:
 ---
 title: "Video Title"
 source: https://www.youtube.com/watch?v=VIDEO_ID
+video_id: "VIDEO_ID"
+channel: "Channel Name"
+length: "1:07:39"
+length_seconds: 4059
 date: 2026-11-04
 tags: [youtube, summary, machine-learning, python]
 ---
@@ -92,6 +110,8 @@ tags: [youtube, summary, machine-learning, python]
 ## Takeaways
 - ...
 ```
+
+Use `length_seconds` for sorting, since `length` sorts as text. The duplicate check relies on the `youtube` and `summary` tags and on `video_id` or `source`, so keep those in the note.
 
 If summarizing fails, the transcript is saved as `Video Title (transcript).md` with the tags `youtube, transcript`.
 
@@ -114,6 +134,8 @@ src/
   transcript.py  # video ID, title, transcript (captions or Whisper)
   summery.py     # OpenRouter calls, model fallback, tag parsing
   save.py        # builds the Markdown note and writes it to disk
+  cache.py       # saved transcripts and the last link used
+  notes.py       # finds notes that were already made
   config.py      # reads and saves the output folder
 test/            # pytest tests for each module
 ```

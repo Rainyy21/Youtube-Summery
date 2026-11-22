@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from openai import APIConnectionError, APIStatusError, RateLimitError
+from openai import APIConnectionError, APIError, APIStatusError, RateLimitError
 
 import summery
 from summery import clean_tag, link_timestamps, parse_time, split_tags
@@ -77,6 +77,22 @@ def test_call_empty_raises():
         summery.call(fake_client(""), "model", "prompt")
 
 
+@pytest.mark.parametrize(
+    "reply",
+    [
+        None,
+        SimpleNamespace(choices=None),
+        SimpleNamespace(choices=[]),
+        SimpleNamespace(choices=[SimpleNamespace(message=None)]),
+    ],
+)
+def test_call_without_a_message_raises(reply):
+    create = lambda **kwargs: reply
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    with pytest.raises(ValueError):
+        summery.call(client, "model", "prompt")
+
+
 def test_ask_uses_first_model(monkeypatch):
     used = []
     monkeypatch.setattr(summery, "call", lambda c, model, p, s, r: used.append(model) or "ok")
@@ -98,8 +114,15 @@ def test_ask_rate_limit_tries_next_but_keeps_model_on(monkeypatch):
 @pytest.mark.parametrize(
     "error, stays_on",
     [
-        (APIConnectionError(request=REQUEST), False),
-        (status_error(APIStatusError, 500), False),
+        (APIConnectionError(request=REQUEST), True),
+        (APIError("err", request=REQUEST, body=None), True),
+        (status_error(APIStatusError, 400), True),
+        (status_error(APIStatusError, 403), True),
+        (status_error(APIStatusError, 500), True),
+        (status_error(APIStatusError, 503), True),
+        (status_error(APIStatusError, 401), False),
+        (status_error(APIStatusError, 402), False),
+        (status_error(APIStatusError, 404), False),
         (ValueError("empty"), True),  # empty reply might just be a fluke
     ],
 )
@@ -122,13 +145,25 @@ def test_ask_skips_models_that_are_off(monkeypatch):
     assert used == [summery.PROVIDER[1]["model"]]
 
 
-def test_ask_all_fail_exits(monkeypatch):
+def test_ask_all_fail_raises(monkeypatch):
     def call(*args):
         raise status_error(APIStatusError, 500)
 
     monkeypatch.setattr(summery, "call", call)
-    with pytest.raises(SystemExit):
+    with pytest.raises(summery.SummaryError):
         summery.ask("prompt")
+
+
+def test_ask_recovers_after_every_model_blips(monkeypatch):
+    def offline(*args):
+        raise APIConnectionError(request=REQUEST)
+
+    monkeypatch.setattr(summery, "call", offline)
+    with pytest.raises(summery.SummaryError):
+        summery.ask("prompt")
+
+    monkeypatch.setattr(summery, "call", lambda *args: "back")
+    assert summery.ask("prompt") == "back"
 
 
 def test_summarize(monkeypatch):

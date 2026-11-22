@@ -12,7 +12,7 @@ ytsum = "main:main"
 
 [tool.setuptools]
 package-dir= {"" = "src"}
-py-modules = ["main", "config","transcript","save","summery"]
+py-modules = ["main", "config","transcript","save","summery","cache","notes"]
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}

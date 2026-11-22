@@ -7,7 +7,7 @@ from openai import (
     OpenAI,
     RateLimitError,
     APIConnectionError,
-    AuthenticationError,
+    APIError,
     APIStatusError,
 )
 
@@ -15,6 +15,8 @@ TIMESTAMP = re.compile(r"\[(\d{1,2}(?::\d{2}){1,2})\](?!\()")
 # "[32:05, 37:23]" -> split into "[32:05] [37:23]" so each one gets a link
 PAIRED = re.compile(r"\[(\d{1,2}(?::\d{2}){1,2}(?:,\s*\d{1,2}(?::\d{2}){1,2})+)\]")
 MAX_WORKERS = 4  # parts sent to the model at the same time
+# bad key, no credits, no such model: these won't fix themselves during a run
+PERMANENT_ERRORS = {401, 402, 404}
 
 load_dotenv()
 
@@ -85,6 +87,10 @@ SYSTEM_PROMPT = """
     """
 
 
+class SummaryError(Exception):
+    """No model could write the summary."""
+
+
 # this will be what interact with the ai model
 def call(client, model, prompt, system=SYSTEM_PROMPT, reasoning=None):
     response = client.chat.completions.create(
@@ -95,6 +101,9 @@ def call(client, model, prompt, system=SYSTEM_PROMPT, reasoning=None):
         ],
         extra_body={"reasoning": reasoning} if reasoning else None,
     )
+    # OpenRouter can send a 200 with no choices (or no body) when the provider fails
+    if not response or not response.choices or not response.choices[0].message:
+        raise ValueError("model returned no message")
     content = response.choices[0].message.content
     if not content:
         raise ValueError("model returned an empty response")
@@ -111,16 +120,17 @@ def ask(prompt, system=SYSTEM_PROMPT):
         except RateLimitError:
             # rate limits are temporary, so don't turn the model off
             print(f"{p['name']} limit reached, trying the next model.")
-            continue
-        except (AuthenticationError, APIConnectionError):
+        except APIConnectionError:
             print(f"{p['name']} unavailable, trying the next model.")
         except APIStatusError as e:
             print(f"{p['name']} error ({e.status_code}), trying the next model.")
+            if e.status_code in PERMANENT_ERRORS:
+                p["on"] = False
+        except APIError as e:
+            print(f"{p['name']} error ({e.message}), trying the next model.")
         except ValueError:
             print(f"{p['name']} returned nothing, trying the next model.")
-            continue
-        p["on"] = False
-    raise SystemExit(
+    raise SummaryError(
         "All models failed. Check your internet, OpenRouter key, and credits."
     )
 
